@@ -6,7 +6,8 @@
   "scripts": {
     "test": "jest --runInBand",
     "start": "node src/server.js",
-    "dev": "nodemon src/server.js"
+    "dev": "nodemon src/server.js",
+    "test:coverage": "jest --runInBand --coverage --collectCoverageFrom=src/app.js --collectCoverageFrom=src/database.js"
   },
   "keywords": [],
   "type": "commonjs",
