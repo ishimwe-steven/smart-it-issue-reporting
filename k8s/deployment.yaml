@@ -1,0 +1,104 @@
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: smart-it-app
+  namespace: siti
+  labels:
+    app: smart-it-app
+
+spec:
+  replicas: 1
+
+  revisionHistoryLimit: 5
+
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: smart-it-app
+
+  template:
+    metadata:
+      labels:
+        app: smart-it-app
+
+    spec:
+      terminationGracePeriodSeconds: 20
+
+      automountServiceAccountToken: false
+
+      securityContext:
+        fsGroup: 1000
+
+      containers:
+        - name: smart-it-app
+
+          image: ishimwesteven/smart-it-issue-reporting:1.0.0-4-66855bb
+
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: http
+              containerPort: 3000
+
+          env:
+            - name: NODE_ENV
+              value: production
+
+            - name: PORT
+              value: "3000"
+
+            - name: DB_PATH
+              value: /app/data/issues.db
+
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+
+            limits:
+              cpu: "500m"
+              memory: "512Mi"
+
+          startupProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 5
+            failureThreshold: 30
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
+          volumeMounts:
+            - name: app-data
+              mountPath: /app/data
+
+      volumes:
+        - name: app-data
+          persistentVolumeClaim:
+            claimName: smart-it-data
