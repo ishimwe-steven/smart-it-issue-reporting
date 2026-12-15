@@ -1,6 +1,6 @@
 {
   "name": "smart-it-issue-reporting",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Smart IT Equipment Issue Reporting System with automated CI/CD",
   "main": "src/server.js",
   "scripts": {
