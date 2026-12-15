@@ -5,6 +5,13 @@ pipeline {
     environment {
         IMAGE_NAME = 'ishimwesteven/smart-it-issue-reporting'
         DOCKERHUB_CREDENTIALS = 'dockerhub-credentials'
+
+        KUBECONFIG = '/var/lib/jenkins/.kube/config'
+        K8S_CONTEXT = 'siti-deployment'
+        K8S_NAMESPACE = 'siti'
+        K8S_DEPLOYMENT = 'smart-it-app'
+
+        APP_URL = 'http://192.168.49.2:30081'
     }
 
     options {
@@ -44,6 +51,7 @@ pipeline {
                     echo "Application version: $APP_VERSION"
                     echo "Git commit: $SHORT_COMMIT"
                     echo "Docker image tag: $IMAGE_TAG"
+
                     git log -1 --oneline
                 '''
             }
@@ -116,8 +124,10 @@ pipeline {
 
                     for attempt in $(seq 1 30); do
 
-                        if docker exec "$SMOKE_CONTAINER" \
-                            node -e "fetch('http://127.0.0.1:3000/health').then(r => {if (!r.ok) throw new Error('Unhealthy'); return r.json()}).then(d => {if (d.status !== 'healthy' || d.version !== process.env.EXPECTED_VERSION) throw new Error('Verification failed'); console.log(d)}).catch(e => {console.error(e); process.exit(1)})" \
+                        if docker exec \
+                            -e EXPECTED_VERSION="$APP_VERSION" \
+                            "$SMOKE_CONTAINER" \
+                            node -e "fetch('http://127.0.0.1:3000/health', {signal: AbortSignal.timeout(5000)}).then(r => {if (!r.ok) throw new Error('Unhealthy'); return r.json()}).then(d => {if (d.status !== 'healthy' || d.database !== 'connected' || d.version !== process.env.EXPECTED_VERSION) throw new Error('Verification failed'); console.log(d)}).catch(e => {console.error(e); process.exit(1)})" \
                             2>/dev/null; then
 
                             echo "Container smoke test passed"
@@ -129,12 +139,11 @@ pipeline {
                     done
 
                     echo "Container smoke test failed"
+
                     docker logs "$SMOKE_CONTAINER"
+
                     exit 1
-                '''.replace(
-                    'docker exec "$SMOKE_CONTAINER"',
-                    'docker exec -e EXPECTED_VERSION="$APP_VERSION" "$SMOKE_CONTAINER"'
-                )
+                '''
             }
 
             post {
@@ -182,19 +191,83 @@ pipeline {
                 }
             }
         }
+
+        stage('Deploy to Kubernetes') {
+            steps {
+                sh '''
+                    echo "===================================="
+                    echo "Starting Kubernetes deployment"
+                    echo "Namespace: $K8S_NAMESPACE"
+                    echo "Deployment: $K8S_DEPLOYMENT"
+                    echo "New image: $IMAGE_NAME:$IMAGE_TAG"
+                    echo "===================================="
+
+                    kubectl --context "$K8S_CONTEXT" \
+                        set image deployment/"$K8S_DEPLOYMENT" \
+                        smart-it-app="$IMAGE_NAME:$IMAGE_TAG" \
+                        -n "$K8S_NAMESPACE"
+
+                    kubectl --context "$K8S_CONTEXT" \
+                        rollout status deployment/"$K8S_DEPLOYMENT" \
+                        -n "$K8S_NAMESPACE" \
+                        --timeout=300s
+
+                    echo "Kubernetes deployment successful"
+                '''
+            }
+        }
+
+        stage('Verify Deployment') {
+            steps {
+                sh '''
+                    echo "Verifying Kubernetes deployment"
+
+                    DEPLOYED_IMAGE=$(kubectl --context "$K8S_CONTEXT" \
+                        get deployment "$K8S_DEPLOYMENT" \
+                        -n "$K8S_NAMESPACE" \
+                        -o jsonpath='{.spec.template.spec.containers[0].image}')
+
+                    echo "Expected image: $IMAGE_NAME:$IMAGE_TAG"
+                    echo "Deployed image: $DEPLOYED_IMAGE"
+
+                    test "$DEPLOYED_IMAGE" = "$IMAGE_NAME:$IMAGE_TAG"
+
+                    kubectl --context "$K8S_CONTEXT" \
+                        get deployments -n "$K8S_NAMESPACE"
+
+                    kubectl --context "$K8S_CONTEXT" \
+                        get pods -n "$K8S_NAMESPACE"
+
+                    kubectl --context "$K8S_CONTEXT" \
+                        get services -n "$K8S_NAMESPACE"
+
+                    node -e "fetch(process.env.APP_URL + '/health', {signal: AbortSignal.timeout(10000)}).then(r => {if (!r.ok) throw new Error('HTTP failure'); return r.json()}).then(d => {console.log(d); if (d.status !== 'healthy' || d.database !== 'connected' || d.version !== process.env.APP_VERSION) throw new Error('Deployment verification failed')}).catch(e => {console.error(e); process.exit(1)})"
+
+                    echo "===================================="
+                    echo "Deployment verification successful"
+                    echo "Deployed image: $DEPLOYED_IMAGE"
+                    echo "Application version: $APP_VERSION"
+                    echo "Application URL: $APP_URL"
+                    echo "===================================="
+                '''
+            }
+        }
     }
 
     post {
         success {
             echo '===================================='
-            echo 'CI PIPELINE COMPLETED SUCCESSFULLY'
+            echo 'CI/CD PIPELINE COMPLETED SUCCESSFULLY'
+            echo "Application version: ${env.APP_VERSION}"
             echo "Published image: ${env.IMAGE_NAME}:${env.IMAGE_TAG}"
+            echo "Kubernetes namespace: ${env.K8S_NAMESPACE}"
+            echo "Application URL: ${env.APP_URL}"
             echo '===================================='
         }
 
         failure {
             echo '===================================='
-            echo 'CI PIPELINE FAILED'
+            echo 'CI/CD PIPELINE FAILED'
             echo 'Check the Jenkins console output'
             echo '===================================='
         }
@@ -205,3 +278,4 @@ pipeline {
         }
     }
 }
+
